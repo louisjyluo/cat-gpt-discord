@@ -226,20 +226,49 @@ def set_user_balance(guild_id_or_user_id, user_id=None, amount=None):
   return normalized
 
 
-def set_fun_opt_out(user_id, opted_out):
-  """Toggle whether a user is opted out of acro/dict commands and acronym auto-responses."""
+MIN_FUN_LEVEL = 1
+MAX_FUN_LEVEL = 5
+DEFAULT_FUN_LEVEL = 3
+
+
+def set_fun_level(user_id, level):
+  """Store a user's fun level (1-5)."""
   uid = str(user_id)
+  level = int(level)
+  if not MIN_FUN_LEVEL <= level <= MAX_FUN_LEVEL:
+    raise ValueError(f"Fun level must be between {MIN_FUN_LEVEL} and {MAX_FUN_LEVEL}.")
   user_collection.update_one(
     {'user_id': uid},
-    {'$set': {'user_id': uid, 'fun_opt_out': bool(opted_out)}},
+    {'$set': {'user_id': uid, 'fun_level': level}},
     upsert=True,
   )
 
 
-def is_fun_opt_out(user_id):
-  """Check whether a user has opted out of acro/dict commands and acronym auto-responses."""
+def get_fun_level(user_id):
+  """Return a user's fun level, defaulting to 3. Users who opted out before fun levels existed map to level 2."""
   doc = user_collection.find_one({'user_id': str(user_id)})
-  return bool(doc and doc.get('fun_opt_out'))
+  if not doc:
+    return DEFAULT_FUN_LEVEL
+  level = doc.get('fun_level')
+  if isinstance(level, int) and MIN_FUN_LEVEL <= level <= MAX_FUN_LEVEL:
+    return level
+  return 2 if doc.get('fun_opt_out') else DEFAULT_FUN_LEVEL
+
+
+def set_too_much_fun_option_enabled(user_id, enabled):
+  """Grant or revoke a user's permission to use fun level 5."""
+  uid = str(user_id)
+  user_collection.update_one(
+    {'user_id': uid},
+    {'$set': {'user_id': uid, 'too_much_fun_option_enabled': bool(enabled)}},
+    upsert=True,
+  )
+
+
+def is_too_much_fun_option_enabled(user_id):
+  """Users are banned from fun level 5 unless an admin has enabled it for them."""
+  doc = user_collection.find_one({'user_id': str(user_id)})
+  return bool(doc and doc.get('too_much_fun_option_enabled'))
 
 
 def set_last_acro(user_id, guild_id, phrase):

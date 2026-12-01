@@ -1,11 +1,12 @@
 from dataclasses import dataclass
 from typing import Optional
 
-from db import is_fun_opt_out, is_llm_disabled
+from db import get_fun_level, is_llm_disabled
 
-# Prefix commands that i_hate_fun users are blocked from using.
+# Prefix commands that users at fun level 2 or below are blocked from using.
 FUN_COMMANDS = {"acro", "dict"}
-FUN_OPT_OUT_REPLY = "You've opted out of acro/dict. Use `i_love_fun` to opt back in."
+FUN_LEVEL_COMMAND = "fun_level"
+FUN_OPT_OUT_REPLY = "Your fun level is too low for acro/dict. Use `fun_level 3` or higher to use them."
 
 CATGPT_ALIASES = {"catgpt", "catbbb", "catgbb", "catppt", "catppp", "catptt", "catggt"}
 LLM_COMMANDS = CATGPT_ALIASES | {"catsum"}
@@ -27,7 +28,7 @@ OWNER_ONLY_REPLIES = {
 class ParsedMessage:
   content_lower: str
   command: str
-  fun_opt_out: bool
+  fun_level: int
   # None lets the message proceed; "" blocks it silently.
   block_reply: Optional[str] = None
 
@@ -44,9 +45,12 @@ def has_ignore_flag(content):
   return tokens[0].lower() == "-c" or tokens[-1].lower() == "-c"
 
 
-def _block_reply(msg, command, fun_opt_out, owner_id):
-  if fun_opt_out and command in FUN_COMMANDS:
-    return FUN_OPT_OUT_REPLY
+def _block_reply(msg, command, fun_level, owner_id):
+  if command != FUN_LEVEL_COMMAND:
+    if fun_level <= 1:
+      return ""
+    if fun_level <= 2 and command in FUN_COMMANDS:
+      return FUN_OPT_OUT_REPLY
   if msg.guild is None and command in GUILD_ONLY_COMMANDS:
     return GUILD_ONLY_REPLY
   if command in LLM_COMMANDS and (msg.guild is None or is_llm_disabled(msg.guild.id)):
@@ -63,11 +67,11 @@ def parse_message(msg, owner_id):
 
   content_lower = msg.content.lower().strip()
   command = content_lower.split(maxsplit=1)[0] if content_lower else ""
-  fun_opt_out = is_fun_opt_out(msg.author.id)
+  fun_level = get_fun_level(msg.author.id)
 
   return ParsedMessage(
     content_lower=content_lower,
     command=command,
-    fun_opt_out=fun_opt_out,
-    block_reply=_block_reply(msg, command, fun_opt_out, owner_id),
+    fun_level=fun_level,
+    block_reply=_block_reply(msg, command, fun_level, owner_id),
   )

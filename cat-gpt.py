@@ -6,7 +6,7 @@ import random
 from discord.ext import commands
 from dotenv import load_dotenv
 from gambling.gamble import send_gamble_panel, load_gamble_database, save_gamble_database
-from acronym import acronym, unacronym, unacronym_by_acronym, unacronym_all_by_author, ban_phrase, unban_phrase, list_banned_phrases, load_acronym_database, save_acronym_database, get_matching_acronym, normalize_reserved_acronym
+from acronym import acronym, unacronym, unacronym_by_acronym, unacronym_all_by_author, ban_phrase, unban_phrase, list_banned_phrases, load_acronym_database, save_acronym_database, get_matching_acronym, get_matching_acronyms, normalize_reserved_acronym
 from dictionary import lookup_acronym, list_all_acronyms, find_acronyms_in_message, resolve_blame_target, claim_acronym, unclaim_acronym
 from dictionaryUI import DictView, build_dict_embed, ClaimSelectView, UnclaimSelectView
 from banUI import BanListView, build_ban_list_embed
@@ -19,7 +19,7 @@ from db import (
   init_db, close_db, get_user_balance, set_user_balance,
   set_init_notification, get_init_notification,
   get_enabled_init_notifications, upsert_contributor,
-  set_fun_opt_out, is_fun_opt_out,
+  set_fun_level, get_fun_level, set_too_much_fun_option_enabled, is_too_much_fun_option_enabled,
   set_llm_disabled, is_llm_disabled, ensure_llm_setting,
   set_llm_model, get_llm_model, get_last_acro,
 )
@@ -112,8 +112,7 @@ protected_acro_phrases = {
     "skribbl",
     "toggle_llm_features",
     "llm_maxxing",
-    "i_hate_fun",
-    "i_love_fun"
+    "fun_level"
 }
 reserved_acro_commands = protected_acro_phrases | CATGPT_ALIASES | {f"{alias} summarize" for alias in CATGPT_ALIASES} | {"race history"}
 reserved_acronyms = {normalize_reserved_acronym(command) for command in reserved_acro_commands}
@@ -323,7 +322,7 @@ async def respond_with_chat(msg, parent):
   if action == "acro":
     if msg.guild is None:
       await msg.reply("This command only works in a server.")
-    elif is_fun_opt_out(msg.author.id):
+    elif get_fun_level(msg.author.id) <= 2:
       await msg.reply(FUN_OPT_OUT_REPLY)
     else:
       await perform_acro_phrase(msg, result.get("phrase", ""), reserved_acro_commands)
@@ -340,7 +339,7 @@ async def respond_with_chat(msg, parent):
   elif action == "dict":
     if msg.guild is None:
       await msg.reply("This command only works in a server.")
-    elif is_fun_opt_out(msg.author.id):
+    elif get_fun_level(msg.author.id) <= 2:
       await msg.reply(FUN_OPT_OUT_REPLY)
     else:
       await show_dict_list(msg)
@@ -648,29 +647,51 @@ async def handle_llm_maxxing_command(msg, content_lower):
   return True
 
 
-async def handle_i_hate_fun_command(msg):
-  if not msg.content.lower().startswith("i_hate_fun"):
-    return False
+FUN_LEVEL_DESCRIPTIONS = {
+  1: "no fun, I won't respond to anything you send",
+  2: "some fun, no acro/dict responses but other commands work",
+  3: "normal fun, limited dict responses plus all acro/dict responses and commands",
+  4: "plenty fun, full dict responses",
+  5: "too much fun, every acro and every dict entry found in a message",
+}
+FUN_LEVEL_USAGE = "Usage: `fun_level <1-5>`"
 
-  if is_fun_opt_out(msg.author.id):
-    await msg.reply("😐 You're already opted out of acro/dict commands and acronym responses.")
+
+async def handle_fun_level_command(msg):
+  parts = msg.content.split()
+  current = get_fun_level(msg.author.id)
+
+  if len(parts) == 1:
+    await msg.reply(f"Your fun level is {current} ({FUN_LEVEL_DESCRIPTIONS[current]}). {FUN_LEVEL_USAGE}")
     return True
 
-  set_fun_opt_out(msg.author.id, True)
-  await msg.reply("😐 You are now opted out of acro/dict commands and acronym responses. Use `i_love_fun` to opt back in.")
-  return True
+  if not parts[1].isdigit() or int(parts[1]) not in FUN_LEVEL_DESCRIPTIONS or len(parts) > 3:
+    await msg.reply(FUN_LEVEL_USAGE)
+    return True
+  level = int(parts[1])
+  is_admin = msg.author.id == BLOUIS_ID
 
-
-async def handle_i_love_fun_command(msg):
-  if not msg.content.lower().startswith("i_love_fun"):
-    return False
-
-  if not is_fun_opt_out(msg.author.id):
-    await msg.reply("🎉 You're already opted into acro/dict commands and acronym responses.")
+  if len(parts) == 3:
+    if level != 5:
+      await msg.reply("Only `fun_level 5 @person` can target another user.")
+      return True
+    if not is_admin:
+      await msg.reply("Only Blouis can grant too much fun.")
+      return True
+    target_id = resolve_stim_target_id(msg, parts[2])
+    if target_id is None:
+      await msg.reply("Could not find that user. Use a mention, user ID, username, or display name.")
+      return True
+    set_too_much_fun_option_enabled(target_id, True)
+    await msg.reply(f"🎉 <@{target_id}> can now use `fun_level 5`.")
     return True
 
-  set_fun_opt_out(msg.author.id, False)
-  await msg.reply("🎉 You are opted back into acro/dict commands and acronym responses.")
+  if level == 5 and not is_admin and not is_too_much_fun_option_enabled(msg.author.id):
+    await msg.reply("🚫 You're banned from too much fun. Only Blouis can lift that.")
+    return True
+
+  set_fun_level(msg.author.id, level)
+  await msg.reply(f"Fun level set to {level}: {FUN_LEVEL_DESCRIPTIONS[level]}.")
   return True
 
 
@@ -950,7 +971,31 @@ async def handle_exact_commands(msg, content_lower):
 AUTO_DICT_LIMIT = 5
 
 
-async def handle_auto_dict(msg):
+DISCORD_MESSAGE_LIMIT = 1900
+
+
+def chunk_lines(lines, limit=DISCORD_MESSAGE_LIMIT):
+  """Joins lines with newlines into messages under `limit` characters, hard-splitting any single oversized line."""
+  chunks = []
+  current = ""
+  for line in lines:
+    while len(line) > limit:
+      if current:
+        chunks.append(current)
+        current = ""
+      chunks.append(line[:limit])
+      line = line[limit:]
+    if current and len(current) + 1 + len(line) > limit:
+      chunks.append(current)
+      current = line
+    else:
+      current = f"{current}\n{line}" if current else line
+  if current:
+    chunks.append(current)
+  return chunks
+
+
+async def handle_auto_dict(msg, fun_level=3):
   if msg.guild is None:
     return
   found = find_acronyms_in_message(str(msg.guild.id), msg.content)
@@ -959,9 +1004,14 @@ async def handle_auto_dict(msg):
   if any(phrases is None for phrases in found.values()):
     await msg.reply("merrr, out of bounds vro. I swear this is NOT a good feature.")
     return
+  if fun_level >= 5:
+    lines = [f"**{acro}** stands for " + ", or ".join(f"**{p}**" for p in phrases) for acro, phrases in found.items()]
+    for chunk in chunk_lines(lines):
+      await msg.reply(chunk)
+    return
   acro = random.choice(list(found.keys()))
   phrases = found[acro]
-  full = any(token.lower() == "-f" for token in msg.content.split())
+  full = fun_level >= 4 or any(token.lower() == "-f" for token in msg.content.split())
   truncated = not full and len(phrases) > AUTO_DICT_LIMIT
   if truncated:
     phrases = random.sample(phrases, AUTO_DICT_LIMIT)
@@ -1032,17 +1082,24 @@ async def on_message(msg):
     "notif": lambda current_msg: handle_notif_command(current_msg, content_lower),
     "skribbl": lambda current_msg: handle_skribbl_command(current_msg, content_lower),
     "llm_maxxing": lambda current_msg: handle_llm_maxxing_command(current_msg, content_lower),
-    "i_hate_fun": handle_i_hate_fun_command,
-    "i_love_fun": handle_i_love_fun_command,
+    "fun_level": handle_fun_level_command,
   }
 
   handler = prefix_handlers.get(command)
   if handler and await handler(msg):
     return
 
-  matched_acronym = get_matching_acronym(str(msg.guild.id), content_lower) if msg.guild else None
-  if matched_acronym and not parsed.fun_opt_out:
-    await msg.reply("The Big " + matched_acronym)
+  matched_acronym = None
+  if msg.guild and parsed.fun_level >= 3:
+    if parsed.fun_level >= 5:
+      matched_acronyms = get_matching_acronyms(str(msg.guild.id), content_lower)
+      matched_acronym = matched_acronyms[0] if matched_acronyms else None
+      for chunk in chunk_lines(["The Big " + a for a in matched_acronyms]):
+        await msg.reply(chunk)
+    else:
+      matched_acronym = get_matching_acronym(str(msg.guild.id), content_lower)
+      if matched_acronym:
+        await msg.reply("The Big " + matched_acronym)
 
   if await handle_exact_commands(msg, content_lower):
     return
@@ -1050,8 +1107,8 @@ async def on_message(msg):
   if not matched_acronym and await handle_reply_to_bot_chat(msg):
     return
 
-  if not parsed.fun_opt_out:
-    await handle_auto_dict(msg)
+  if parsed.fun_level >= 3:
+    await handle_auto_dict(msg, parsed.fun_level)
   await handle_passive_reactions(msg)
 
 try:

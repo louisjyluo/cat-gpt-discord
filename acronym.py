@@ -107,6 +107,17 @@ def get_matching_acronym(guild_id, content_lower):
     return None
 
 
+def get_matching_acronyms(guild_id, content_lower):
+  """Find every distinct acronym whose phrase appears in content, in stored order."""
+  try:
+    all_acronyms = list(acronym_collection.find({'guild_id': str(guild_id)}))
+    matches = [entry['acronym'] for entry in all_acronyms if entry['phrase'] in content_lower]
+    return list(dict.fromkeys(matches))
+  except Exception as e:
+    print(f"Error getting matching acronyms: {e}")
+    return []
+
+
 def check_unacro_permission(doc, requester_id, blouis_id):
   requester_id = str(requester_id)
   if requester_id == str(blouis_id):
