@@ -969,13 +969,13 @@ async def handle_auto_dict(msg):
   if truncated:
     joined += ", etc"
   emoji = discord.utils.get(msg.guild.emojis, name='errrrrrmm')
-  replys = [f"errm, **{acro}** stands for {joined}, it's slang btw {emoji if emoji else ':face_with_bags_under_eyes:'}",
-            f"for those who just joined the chat, **{acro}** is short for {joined}",
-            f"btw chat **{acro}** is slang for {joined}",
-            f"hmph! I am only telling you **{acro}** stands for **{joined}** because you look pathetic. Don't get the wrong idea! ٩(๑ `н´๑)۶",
-            f"What makes you think I should tell you what **{acro}** means? ໒( ⇀ ‸ ↼ )७ \n Hmph! Fine. It stands for {joined}",
+  replys = [f"Errm, **{acro}** stands for {joined}, it's slang btw {emoji if emoji else ':face_with_bags_under_eyes:'}",
+            f"For those who just joined the chat, **{acro}** is short for {joined}",
+            f"Btw chat **{acro}** is slang for {joined}",
+            f"Hmph! I am only telling you **{acro}** stands for {joined} because you look pathetic. Don't get the wrong idea! ٩(๑ `н´๑)۶",
+            f"What makes you think I should tell you what **{acro}** means? ໒( ⇀ ‸ ↼ )७ \nHmph! Fine. It stands for {joined}",
             f"Merrrrrowww, **{acro}** is short for {joined} Nyannn",
-            f"Catbbb! Catbbb! What does **{acro}** stand for? \n It's {joined}, get a job",
+            f"Catbbb! Catbbb! What does **{acro}** stands for? \nIt's {joined}. Get a job",
             f"Yall lost the plot on this. Why does **{acro}** stands for {joined}?"]
   await msg.reply(replys[random.randint(0, len(replys) - 1)])
 
