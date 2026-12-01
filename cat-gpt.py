@@ -947,6 +947,9 @@ async def handle_exact_commands(msg, content_lower):
       return False
 
 
+AUTO_DICT_LIMIT = 3
+
+
 async def handle_auto_dict(msg):
   if msg.guild is None:
     return
@@ -958,7 +961,13 @@ async def handle_auto_dict(msg):
     return
   acro = random.choice(list(found.keys()))
   phrases = found[acro]
+  full = any(token.lower() == "-f" for token in msg.content.split())
+  truncated = not full and len(phrases) > AUTO_DICT_LIMIT
+  if truncated:
+    phrases = random.sample(phrases, AUTO_DICT_LIMIT)
   joined = ", or ".join(f"**{p}**" for p in phrases)
+  if truncated:
+    joined += ", etc"
   emoji = discord.utils.get(msg.guild.emojis, name='errrrrrmm')
   replys = [f"errm, **{acro}** stands for {joined}, it's slang btw {emoji if emoji else ':face_with_bags_under_eyes:'}",
             f"for those who just joined the chat, **{acro}** is short for {joined}",
