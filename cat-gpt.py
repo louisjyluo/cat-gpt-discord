@@ -19,7 +19,7 @@ from db import (
   init_db, close_db, get_user_balance, set_user_balance,
   set_init_notification, get_init_notification,
   get_enabled_init_notifications, upsert_contributor,
-  set_fun_level, get_fun_level, set_too_much_fun_option_enabled, is_too_much_fun_option_enabled,
+  set_fun_level, get_fun_level,
   set_llm_disabled, is_llm_disabled, ensure_llm_setting,
   set_llm_model, get_llm_model, get_last_acro,
 )
@@ -654,7 +654,7 @@ FUN_LEVEL_DESCRIPTIONS = {
   4: "plenty fun, full dict responses",
   5: "too much fun, every acro and every dict entry found in a message",
 }
-FUN_LEVEL_USAGE = "Usage: `fun_level <1-5>`"
+FUN_LEVEL_USAGE = "Usage: `fun_level <1-4>`"
 
 
 async def handle_fun_level_command(msg):
@@ -672,22 +672,19 @@ async def handle_fun_level_command(msg):
   is_admin = msg.author.id == BLOUIS_ID
 
   if len(parts) == 3:
-    if level != 5:
-      await msg.reply("Only `fun_level 5 @person` can target another user.")
-      return True
     if not is_admin:
-      await msg.reply("Only Blouis can grant too much fun.")
+      await msg.reply("Only Blouis can set another user's fun level.")
       return True
     target_id = resolve_stim_target_id(msg, parts[2])
     if target_id is None:
       await msg.reply("Could not find that user. Use a mention, user ID, username, or display name.")
       return True
-    set_too_much_fun_option_enabled(target_id, True)
-    await msg.reply(f"🎉 <@{target_id}> can now use `fun_level 5`.")
+    set_fun_level(target_id, level)
+    await msg.reply(f"🎉 Set <@{target_id}>'s fun level to {level}: {FUN_LEVEL_DESCRIPTIONS[level]}.")
     return True
 
-  if level == 5 and not is_admin and not is_too_much_fun_option_enabled(msg.author.id):
-    await msg.reply("🚫 You're banned from too much fun. Only Blouis can lift that.")
+  if level == 5 and not is_admin:
+    await msg.reply("🚫 Only Blouis can give out fun level 5 (too much fun).")
     return True
 
   set_fun_level(msg.author.id, level)

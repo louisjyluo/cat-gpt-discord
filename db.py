@@ -255,22 +255,6 @@ def get_fun_level(user_id):
   return 2 if doc.get('fun_opt_out') else DEFAULT_FUN_LEVEL
 
 
-def set_too_much_fun_option_enabled(user_id, enabled):
-  """Grant or revoke a user's permission to use fun level 5."""
-  uid = str(user_id)
-  user_collection.update_one(
-    {'user_id': uid},
-    {'$set': {'user_id': uid, 'too_much_fun_option_enabled': bool(enabled)}},
-    upsert=True,
-  )
-
-
-def is_too_much_fun_option_enabled(user_id):
-  """Users are banned from fun level 5 unless an admin has enabled it for them."""
-  doc = user_collection.find_one({'user_id': str(user_id)})
-  return bool(doc and doc.get('too_much_fun_option_enabled'))
-
-
 def set_last_acro(user_id, guild_id, phrase):
   """Overwrite the most recent acro phrase this user created."""
   uid = str(user_id)
