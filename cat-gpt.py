@@ -995,6 +995,18 @@ def chunk_lines(lines, limit=DISCORD_MESSAGE_LIMIT):
   return chunks
 
 
+def format_dict_reply(acro, joined, emoji):
+  replys = [f"Errm, **{acro}** stands for {joined}, it's slang btw {emoji if emoji else ':face_with_bags_under_eyes:'}",
+            f"For those who just joined the chat, **{acro}** is short for {joined}",
+            f"Btw chat **{acro}** is slang for {joined}",
+            f"Hmph! I am only telling you **{acro}** stands for {joined} because you look pathetic. Don't get the wrong idea! ٩(๑ `н´๑)۶",
+            f"What makes you think I should tell you what **{acro}** means? ໒( ⇀ ‸ ↼ )७ \nHmph! Fine. It stands for {joined}",
+            f"Merrrrrowww, **{acro}** is short for {joined} Nyannn",
+            f"Catbbb! Catbbb! What does **{acro}** stands for? \nIt's {joined}. Get a job",
+            f"Yall lost the plot on this. Why does **{acro}** stands for {joined}?"]
+  return random.choice(replys)
+
+
 async def handle_auto_dict(msg, fun_level=3):
   if msg.guild is None:
     return
@@ -1004,8 +1016,9 @@ async def handle_auto_dict(msg, fun_level=3):
   if any(phrases is None for phrases in found.values()):
     await msg.reply("merrr, out of bounds vro. I swear this is NOT a good feature.")
     return
+  emoji = discord.utils.get(msg.guild.emojis, name='errrrrrmm')
   if fun_level >= 5:
-    lines = [f"**{acro}** stands for " + ", or ".join(f"**{p}**" for p in phrases) for acro, phrases in found.items()]
+    lines = [format_dict_reply(acro, ", or ".join(f"**{p}**" for p in phrases), emoji) for acro, phrases in found.items()]
     for chunk in chunk_lines(lines):
       await msg.reply(chunk)
     return
@@ -1018,16 +1031,7 @@ async def handle_auto_dict(msg, fun_level=3):
   joined = ", or ".join(f"**{p}**" for p in phrases)
   if truncated:
     joined += ", etc"
-  emoji = discord.utils.get(msg.guild.emojis, name='errrrrrmm')
-  replys = [f"Errm, **{acro}** stands for {joined}, it's slang btw {emoji if emoji else ':face_with_bags_under_eyes:'}",
-            f"For those who just joined the chat, **{acro}** is short for {joined}",
-            f"Btw chat **{acro}** is slang for {joined}",
-            f"Hmph! I am only telling you **{acro}** stands for {joined} because you look pathetic. Don't get the wrong idea! ٩(๑ `н´๑)۶",
-            f"What makes you think I should tell you what **{acro}** means? ໒( ⇀ ‸ ↼ )७ \nHmph! Fine. It stands for {joined}",
-            f"Merrrrrowww, **{acro}** is short for {joined} Nyannn",
-            f"Catbbb! Catbbb! What does **{acro}** stands for? \nIt's {joined}. Get a job",
-            f"Yall lost the plot on this. Why does **{acro}** stands for {joined}?"]
-  await msg.reply(replys[random.randint(0, len(replys) - 1)])
+  await msg.reply(format_dict_reply(acro, joined, emoji))
 
 
 async def handle_passive_reactions(msg):
