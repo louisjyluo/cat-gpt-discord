@@ -947,7 +947,7 @@ async def handle_exact_commands(msg, content_lower):
       return False
 
 
-AUTO_DICT_LIMIT = 3
+AUTO_DICT_LIMIT = 5
 
 
 async def handle_auto_dict(msg):
@@ -971,7 +971,12 @@ async def handle_auto_dict(msg):
   emoji = discord.utils.get(msg.guild.emojis, name='errrrrrmm')
   replys = [f"errm, **{acro}** stands for {joined}, it's slang btw {emoji if emoji else ':face_with_bags_under_eyes:'}",
             f"for those who just joined the chat, **{acro}** is short for {joined}",
-            f"btw chat **{acro}** is slang for {joined}"]
+            f"btw chat **{acro}** is slang for {joined}",
+            f"hmph! I am only telling you **{acro}** stands for **{joined}** because you look pathetic. Don't get the wrong idea! ٩(๑ `н´๑)۶",
+            f"What makes you think I should tell you what **{acro}** means? ໒( ⇀ ‸ ↼ )७ \n Hmph! Fine. It stands for {joined}",
+            f"Merrrrrowww, **{acro}** is short for {joined} Nyannn",
+            f"Catbbb! Catbbb! What does **{acro}** stand for? \n It's {joined}, get a job",
+            f"Yall lost the plot on this. Why does **{acro}** stands for {joined}?"]
   await msg.reply(replys[random.randint(0, len(replys) - 1)])
 
 
