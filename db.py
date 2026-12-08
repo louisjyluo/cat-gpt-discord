@@ -230,7 +230,6 @@ MIN_FUN_LEVEL = 1
 MAX_FUN_LEVEL = 5
 DEFAULT_FUN_LEVEL = 3
 
-
 def set_fun_level(user_id, level):
   """Store a user's fun level (1-5)."""
   uid = str(user_id)
