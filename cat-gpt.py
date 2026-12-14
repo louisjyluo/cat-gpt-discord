@@ -7,7 +7,7 @@ from discord.ext import commands
 from dotenv import load_dotenv
 from gambling.gamble import send_gamble_panel, load_gamble_database, save_gamble_database
 from acronym import acronym, unacronym, unacronym_by_acronym, unacronym_all_by_author, ban_phrase, unban_phrase, list_banned_phrases, load_acronym_database, save_acronym_database, get_matching_acronym, get_matching_acronyms, normalize_reserved_acronym
-from dictionary import lookup_acronym, list_all_acronyms, find_acronyms_in_message, resolve_blame_target, claim_acronym, unclaim_acronym
+from dictionary import lookup_acronym, list_all_acronyms, list_dictionary_entries, find_acronyms_in_message, resolve_blame_target, claim_acronym, unclaim_acronym
 from dictionaryUI import DictView, build_dict_embed, ClaimSelectView, UnclaimSelectView
 from banUI import BanListView, build_ban_list_embed
 from helpUI import HelpView, build_help_embed
@@ -449,7 +449,7 @@ async def handle_acro_command(msg, protected_phrases):
 async def show_dict_list(msg):
   """Shared by `dict .` and CatGPT's agentic dict tool call."""
   try:
-    entries = list_all_acronyms(str(msg.guild.id))
+    entries = list_dictionary_entries(msg.guild.id)
     embed = build_dict_embed(msg.guild.id, 0, entries)
     view = DictView(msg.guild.id, page=0, entries=entries)
     await msg.reply(embed=embed, view=view)

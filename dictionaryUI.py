@@ -1,12 +1,13 @@
 import discord
-from dictionary import list_all_acronyms, claim_acronym, unclaim_acronym
+from dictionary import list_all_acronyms, list_dictionary_entries, claim_acronym, unclaim_acronym
 from db import get_contributor_names, upsert_contributor
 
 PAGE_SIZE = 10
+MAX_DESCRIPTION_LENGTH = 4096
 
 
 def _filter_by_prefix(entries, search_text):
-    """Filter (acronym, phrase, author_id) tuples where the phrase contains search_text (case-insensitive, like SQL ILIKE)."""
+    """Keep entries whose phrase contains the search text, ignoring case."""
     search_lower = search_text.strip().lower()
     return [entry for entry in entries if search_lower in entry[1].lower()]
 
@@ -16,13 +17,32 @@ def _filter_by_author(entries, author_id):
     return [entry for entry in entries if str(entry[2]) == author_id]
 
 
+def _dict_pages(entries):
+    pages = [[]]
+    page_length = 0
+    for acro, phrase, author_id, created_at in entries:
+        author = f"<@{author_id}>" if author_id else "*(unclaimed)*"
+        date = f"Created {discord.utils.format_dt(created_at, 'D')}" if created_at else "*Creation date unknown*"
+        suffix = f" — {author} — {date}"
+        label = f"**{acro}** → {phrase}"
+        label_limit = MAX_DESCRIPTION_LENGTH - len(suffix)
+        if len(label) > label_limit:
+            label = label[:label_limit - 1] + "…"
+        line = label + suffix
+
+        if len(pages[-1]) == PAGE_SIZE or page_length + len(line) > MAX_DESCRIPTION_LENGTH:
+            pages.append([])
+            page_length = 0
+        pages[-1].append(line)
+        page_length += len(line) + 1
+    return pages
+
+
 def build_dict_embed(guild_id, page, entries, search_prefix=None, search_owner=None):
     total = len(entries)
-    total_pages = max(1, (total + PAGE_SIZE - 1) // PAGE_SIZE)
+    pages = _dict_pages(entries)
+    total_pages = len(pages)
     page = max(0, min(page, total_pages - 1))
-
-    start = page * PAGE_SIZE
-    slice_ = entries[start:start + PAGE_SIZE]
 
     title = "Server Acronym Dictionary"
     if search_prefix:
@@ -32,7 +52,7 @@ def build_dict_embed(guild_id, page, entries, search_prefix=None, search_owner=N
 
     embed = discord.Embed(title=title, color=discord.Color.teal())
 
-    if not slice_:
+    if not total:
         embed.description = (
             f"No acronyms found matching **{search_prefix}**."
             if search_prefix
@@ -41,10 +61,7 @@ def build_dict_embed(guild_id, page, entries, search_prefix=None, search_owner=N
             else "No acronyms stored for this server."
         )
     else:
-        def _author_tag(author_id):
-            return f"<@{author_id}>" if author_id else "*(unclaimed)*"
-        lines = [f"**{acro}** → {phrase} — {_author_tag(author_id)}" for acro, phrase, author_id in slice_]
-        embed.description = "\n".join(lines)
+        embed.description = "\n".join(pages[page])
 
     embed.set_footer(text=f"Page {page + 1}/{total_pages} • {total} entr{'y' if total == 1 else 'ies'}")
     return embed
@@ -65,7 +82,7 @@ class DictSearchModal(discord.ui.Modal, title="Search Acronyms"):
 
     async def on_submit(self, interaction: discord.Interaction):
         prefix = self.prefix_input.value.strip()
-        all_entries = list_all_acronyms(str(self.guild_id))
+        all_entries = list_dictionary_entries(self.guild_id)
         filtered = _filter_by_prefix(all_entries, prefix)
         embed = build_dict_embed(self.guild_id, 0, filtered, search_prefix=prefix)
         view = DictView(self.guild_id, page=0, entries=filtered, search_prefix=prefix)
@@ -99,7 +116,7 @@ class OwnerSelectView(discord.ui.View):
     async def on_select(self, interaction: discord.Interaction):
         owner_id = int(interaction.data['values'][0])
         owner_name = next(name for user_id, name in self.owners if user_id == owner_id)
-        entries = _filter_by_author(list_all_acronyms(str(self.guild_id)), owner_id)
+        entries = _filter_by_author(list_dictionary_entries(self.guild_id), owner_id)
         embed = build_dict_embed(self.guild_id, 0, entries, search_owner=owner_name)
         view = DictView(self.guild_id, page=0, entries=entries, search_owner=owner_name)
         await interaction.response.defer()
@@ -126,10 +143,10 @@ class DictView(discord.ui.View):
         self.search_owner = search_owner
 
         if entries is None:
-            entries = list_all_acronyms(str(guild_id))
+            entries = list_dictionary_entries(guild_id)
         self.entries = entries
 
-        total_pages = max(1, (len(self.entries) + PAGE_SIZE - 1) // PAGE_SIZE)
+        total_pages = len(_dict_pages(self.entries))
         self.page = max(0, min(page, total_pages - 1))
         self.total_pages = total_pages
 
@@ -188,7 +205,7 @@ class DictView(discord.ui.View):
 
     @discord.ui.button(label="✖ Clear", style=discord.ButtonStyle.danger, row=0)
     async def clear_search_button(self, interaction: discord.Interaction, button: discord.ui.Button):
-        all_entries = list_all_acronyms(str(self.guild_id))
+        all_entries = list_dictionary_entries(self.guild_id)
         embed = build_dict_embed(self.guild_id, 0, all_entries)
         view = DictView(self.guild_id, page=0, entries=all_entries, search_prefix=None)
         await interaction.response.edit_message(embed=embed, view=view)

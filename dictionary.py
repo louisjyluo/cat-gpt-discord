@@ -1,4 +1,5 @@
 import re
+from bson import ObjectId
 from db import acronym_collection, upsert_contributor
 
 
@@ -152,12 +153,26 @@ def unclaim_acronym(guild_id, acronym_str, user_id, phrase=None):
   )
 
 
-def list_all_acronyms(guild_id):
-  """Return all (acronym, phrase, author_id) tuples stored for this guild, sorted by acronym."""
+def _list_acronym_docs(guild_id, *, include_id=False):
   guild_id = str(guild_id)
   results = list(acronym_collection.find(
     {'guild_id': guild_id},
-    {'_id': 0, 'acronym': 1, 'phrase': 1, 'author_id': 1}
+    {'_id': int(include_id), 'acronym': 1, 'phrase': 1, 'author_id': 1}
   ))
   results.sort(key=lambda doc: doc.get('acronym', ''))
-  return [(doc['acronym'], doc['phrase'], doc.get('author_id')) for doc in results]
+  return results
+
+
+def list_all_acronyms(guild_id):
+  """Return all (acronym, phrase, author_id) tuples stored for this guild, sorted by acronym."""
+  return [(doc['acronym'], doc['phrase'], doc.get('author_id')) for doc in _list_acronym_docs(guild_id)]
+
+
+def list_dictionary_entries(guild_id):
+  """Return dictionary entries with the UTC creation time recorded in their ObjectId."""
+  entries = []
+  for doc in _list_acronym_docs(guild_id, include_id=True):
+    object_id = doc['_id']
+    created_at = object_id.generation_time if isinstance(object_id, ObjectId) else None
+    entries.append((doc['acronym'], doc['phrase'], doc.get('author_id'), created_at))
+  return entries
