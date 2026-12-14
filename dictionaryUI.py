@@ -1,9 +1,12 @@
+from zoneinfo import ZoneInfo
+
 import discord
 from dictionary import list_all_acronyms, list_dictionary_entries, claim_acronym, unclaim_acronym
 from db import get_contributor_names, upsert_contributor
 
 PAGE_SIZE = 10
 MAX_DESCRIPTION_LENGTH = 4096
+DICTIONARY_TIMEZONE = ZoneInfo("America/Vancouver")
 
 
 def _filter_by_prefix(entries, search_text):
@@ -22,9 +25,12 @@ def _dict_pages(entries):
     page_length = 0
     for acro, phrase, author_id, created_at in entries:
         author = f"<@{author_id}>" if author_id else "*(unclaimed)*"
-        date = f"Created {discord.utils.format_dt(created_at, 'D')}" if created_at else "*Creation date unknown*"
-        suffix = f" — {author} — {date}"
-        label = f"**{acro}** → {phrase}"
+        date = "*Creation date unknown*"
+        if created_at is not None:
+            local_time = created_at.astimezone(DICTIONARY_TIMEZONE)
+            date = f"{local_time:%b} {local_time.day} {local_time:%Y} {local_time.hour}:{local_time:%M}"
+        suffix = f" | {author} : {date}"
+        label = f"**{acro}** -> {phrase}"
         label_limit = MAX_DESCRIPTION_LENGTH - len(suffix)
         if len(label) > label_limit:
             label = label[:label_limit - 1] + "…"
@@ -63,7 +69,7 @@ def build_dict_embed(guild_id, page, entries, search_prefix=None, search_owner=N
     else:
         embed.description = "\n".join(pages[page])
 
-    embed.set_footer(text=f"Page {page + 1}/{total_pages} • {total} entr{'y' if total == 1 else 'ies'}")
+    embed.set_footer(text=f"Page {page + 1}/{total_pages} • {total} entr{'y' if total == 1 else 'ies'} • Vancouver time")
     return embed
 
 
