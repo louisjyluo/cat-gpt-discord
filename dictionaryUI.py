@@ -1,18 +1,10 @@
-from zoneinfo import ZoneInfo
-
 import discord
-from dictionary import list_all_acronyms, list_dictionary_entries, claim_acronym, unclaim_acronym
+from dictionary import list_dictionary_entries, claim_acronym, unclaim_acronym
+from dictionary_query import DICTIONARY_TIMEZONE, TIME_GROUPS, format_group_key
 from db import get_contributor_names, upsert_contributor
 
 PAGE_SIZE = 10
 MAX_DESCRIPTION_LENGTH = 4096
-DICTIONARY_TIMEZONE = ZoneInfo("America/Vancouver")
-
-
-def _filter_by_prefix(entries, search_text):
-    """Keep entries whose phrase contains the search text, ignoring case."""
-    search_lower = search_text.strip().lower()
-    return [entry for entry in entries if search_lower in entry[1].lower()]
 
 
 def _filter_by_author(entries, author_id):
@@ -44,15 +36,13 @@ def _dict_pages(entries):
     return pages
 
 
-def build_dict_embed(guild_id, page, entries, search_prefix=None, search_owner=None):
+def build_dict_embed(guild_id, page, entries, search_owner=None):
     total = len(entries)
     pages = _dict_pages(entries)
     total_pages = len(pages)
     page = max(0, min(page, total_pages - 1))
 
     title = "Server Acronym Dictionary"
-    if search_prefix:
-        title += f" — search: {search_prefix}"
     if search_owner:
         title += f" — owner: {search_owner}"
 
@@ -60,11 +50,9 @@ def build_dict_embed(guild_id, page, entries, search_prefix=None, search_owner=N
 
     if not total:
         embed.description = (
-            f"No acronyms found matching **{search_prefix}**."
-            if search_prefix
-            else f"No acronyms owned by **{search_owner}**."
+            f"No acronyms owned by **{search_owner}**."
             if search_owner
-            else "No acronyms stored for this server."
+            else "No matching acronyms."
         )
     else:
         embed.description = "\n".join(pages[page])
@@ -73,35 +61,13 @@ def build_dict_embed(guild_id, page, entries, search_prefix=None, search_owner=N
     return embed
 
 
-class DictSearchModal(discord.ui.Modal, title="Search Acronyms"):
-    prefix_input = discord.ui.TextInput(
-        label="Phrase Contains",
-        placeholder="e.g. what the, good game...",
-        max_length=20,
-        required=True,
-    )
-
-    def __init__(self, guild_id, original_message):
-        super().__init__()
-        self.guild_id = guild_id
-        self.original_message = original_message
-
-    async def on_submit(self, interaction: discord.Interaction):
-        prefix = self.prefix_input.value.strip()
-        all_entries = list_dictionary_entries(self.guild_id)
-        filtered = _filter_by_prefix(all_entries, prefix)
-        embed = build_dict_embed(self.guild_id, 0, filtered, search_prefix=prefix)
-        view = DictView(self.guild_id, page=0, entries=filtered, search_prefix=prefix)
-        await interaction.response.defer()
-        await self.original_message.edit(embed=embed, view=view)
-
-
 class OwnerSelectView(discord.ui.View):
-    def __init__(self, guild_id, original_message, owners):
+    def __init__(self, guild_id, original_message, owners, entries):
         super().__init__(timeout=120)
         self.guild_id = guild_id
         self.original_message = original_message
         self.owners = owners
+        self.entries = entries
         self.page = 0
         self.total_pages = max(1, (len(owners) + 24) // 25)
 
@@ -122,9 +88,9 @@ class OwnerSelectView(discord.ui.View):
     async def on_select(self, interaction: discord.Interaction):
         owner_id = int(interaction.data['values'][0])
         owner_name = next(name for user_id, name in self.owners if user_id == owner_id)
-        entries = _filter_by_author(list_dictionary_entries(self.guild_id), owner_id)
+        entries = _filter_by_author(self.entries, owner_id)
         embed = build_dict_embed(self.guild_id, 0, entries, search_owner=owner_name)
-        view = DictView(self.guild_id, page=0, entries=entries, search_owner=owner_name)
+        view = DictView(self.guild_id, entries=entries, search_owner=owner_name, owner_entries=self.entries)
         await interaction.response.defer()
         await self.original_message.edit(embed=embed, view=view)
 
@@ -142,15 +108,15 @@ class OwnerSelectView(discord.ui.View):
 
 
 class DictView(discord.ui.View):
-    def __init__(self, guild_id, page=0, entries=None, search_prefix=None, search_owner=None):
+    def __init__(self, guild_id, page=0, entries=None, search_owner=None, owner_entries=None):
         super().__init__(timeout=600)
         self.guild_id = guild_id
-        self.search_prefix = search_prefix
         self.search_owner = search_owner
 
         if entries is None:
             entries = list_dictionary_entries(guild_id)
         self.entries = entries
+        self.owner_entries = entries if owner_entries is None else owner_entries
 
         total_pages = len(_dict_pages(self.entries))
         self.page = max(0, min(page, total_pages - 1))
@@ -158,33 +124,27 @@ class DictView(discord.ui.View):
 
         self.prev_button.disabled = self.page == 0
         self.next_button.disabled = self.page >= self.total_pages - 1
-        self.clear_search_button.disabled = not bool(search_prefix)
 
     @discord.ui.button(label="◀ Prev", style=discord.ButtonStyle.secondary, row=0)
     async def prev_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         new_page = self.page - 1
-        embed = build_dict_embed(self.guild_id, new_page, self.entries, self.search_prefix, self.search_owner)
-        view = DictView(self.guild_id, page=new_page, entries=self.entries, search_prefix=self.search_prefix, search_owner=self.search_owner)
+        embed = build_dict_embed(self.guild_id, new_page, self.entries, self.search_owner)
+        view = DictView(self.guild_id, page=new_page, entries=self.entries, search_owner=self.search_owner, owner_entries=self.owner_entries)
         await interaction.response.edit_message(embed=embed, view=view)
 
     @discord.ui.button(label="Next ▶", style=discord.ButtonStyle.secondary, row=0)
     async def next_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         new_page = self.page + 1
-        embed = build_dict_embed(self.guild_id, new_page, self.entries, self.search_prefix, self.search_owner)
-        view = DictView(self.guild_id, page=new_page, entries=self.entries, search_prefix=self.search_prefix, search_owner=self.search_owner)
+        embed = build_dict_embed(self.guild_id, new_page, self.entries, self.search_owner)
+        view = DictView(self.guild_id, page=new_page, entries=self.entries, search_owner=self.search_owner, owner_entries=self.owner_entries)
         await interaction.response.edit_message(embed=embed, view=view)
-
-    @discord.ui.button(label="🔍 Search", style=discord.ButtonStyle.primary, row=0)
-    async def search_button(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.send_modal(DictSearchModal(self.guild_id, interaction.message))
 
     @discord.ui.button(label="Owner", style=discord.ButtonStyle.primary, row=1)
     async def owner_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.defer(ephemeral=True)
-        entries = list_all_acronyms(str(self.guild_id))
-        owner_ids = {str(author_id) for _, _, author_id in entries if author_id}
+        owner_ids = {str(author_id) for _, _, author_id, _ in self.owner_entries if author_id}
         if not owner_ids:
-            await interaction.followup.send("No users in this server have claimed an acronym.", ephemeral=True)
+            await interaction.followup.send("No owners in these dictionary results.", ephemeral=True)
             return
 
         cached_names = get_contributor_names(str(self.guild_id))
@@ -204,17 +164,49 @@ class DictView(discord.ui.View):
             owners.append((int(owner_id), display_name))
         owners.sort(key=lambda owner: owner[1].lower())
         await interaction.followup.send(
-            "Choose a user to filter the dictionary:",
-            view=OwnerSelectView(self.guild_id, interaction.message, owners),
+            "Choose an owner from these dictionary results.",
+            view=OwnerSelectView(self.guild_id, interaction.message, owners, self.owner_entries),
             ephemeral=True,
         )
 
-    @discord.ui.button(label="✖ Clear", style=discord.ButtonStyle.danger, row=0)
-    async def clear_search_button(self, interaction: discord.Interaction, button: discord.ui.Button):
-        all_entries = list_dictionary_entries(self.guild_id)
-        embed = build_dict_embed(self.guild_id, 0, all_entries)
-        view = DictView(self.guild_id, page=0, entries=all_entries, search_prefix=None)
-        await interaction.response.edit_message(embed=embed, view=view)
+
+class DictionaryCountView(discord.ui.View):
+    def __init__(self, result, page=0):
+        super().__init__(timeout=600)
+        self.result = result
+        self.total_pages = max(1, (len(result.groups) + PAGE_SIZE - 1) // PAGE_SIZE)
+        self.page = max(0, min(page, self.total_pages - 1))
+        self.previous_button.disabled = self.page == 0
+        self.next_button.disabled = self.page == self.total_pages - 1
+
+    def build_embed(self):
+        group_by = self.result.query.group_by
+        start = self.page * PAGE_SIZE
+        lines = []
+        for key, count in self.result.groups[start:start + PAGE_SIZE]:
+            if group_by == "owner" and key is not None and key.isdecimal():
+                label = f"<@{key}>"
+            else:
+                label = discord.utils.escape_markdown(format_group_key(key, group_by))[:130]
+            lines.append(f"{label} | **{count:,}**")
+        title = f"Dictionary counts by {group_by}"
+        description = "\n".join(lines) or "No matching groups."
+        embed = discord.Embed(title=title, description=description, color=discord.Color.teal())
+        footer = f"Page {self.page + 1}/{self.total_pages} • {self.result.total:,} matching entries"
+        if group_by in TIME_GROUPS:
+            footer += " • Vancouver time"
+        embed.set_footer(text=footer)
+        return embed
+
+    @discord.ui.button(label="◀ Prev", style=discord.ButtonStyle.secondary)
+    async def previous_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        view = DictionaryCountView(self.result, self.page - 1)
+        await interaction.response.edit_message(embed=view.build_embed(), view=view)
+
+    @discord.ui.button(label="Next ▶", style=discord.ButtonStyle.secondary)
+    async def next_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        view = DictionaryCountView(self.result, self.page + 1)
+        await interaction.response.edit_message(embed=view.build_embed(), view=view)
 
 
 class ClaimSelectView(discord.ui.View):

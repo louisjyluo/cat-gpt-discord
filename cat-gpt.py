@@ -1,5 +1,6 @@
 import os
 import re
+import asyncio
 import base64
 import discord
 import random
@@ -8,7 +9,9 @@ from dotenv import load_dotenv
 from gambling.gamble import send_gamble_panel, load_gamble_database, save_gamble_database
 from acronym import acronym, unacronym, unacronym_by_acronym, unacronym_all_by_author, ban_phrase, unban_phrase, list_banned_phrases, load_acronym_database, save_acronym_database, get_matching_acronym, get_matching_acronyms, normalize_reserved_acronym
 from dictionary import lookup_acronym, list_all_acronyms, list_dictionary_entries, find_acronyms_in_message, resolve_blame_target, claim_acronym, unclaim_acronym
-from dictionaryUI import DictView, build_dict_embed, ClaimSelectView, UnclaimSelectView
+from dictionaryUI import DictView, DictionaryCountView, build_dict_embed, ClaimSelectView, UnclaimSelectView
+from dictionary_chart import render_dictionary_chart
+from dictionary_query import QUERY_HELP, execute_dictionary_query, parse_dictionary_query
 from banUI import BanListView, build_ban_list_embed
 from helpUI import HelpView, build_help_embed
 from llm import chat, summarize_text, favourite_acro_reply, MODEL_CHOICES, DEFAULT_MODEL
@@ -16,7 +19,7 @@ from llmUI import LlmModelView
 from llm_reply import send_reply, collect_reply_chain as _collect_reply_chain, chain_to_history as _chain_to_history
 from middleware import parse_message, FUN_OPT_OUT_REPLY, CATGPT_ALIASES
 from db import (
-  init_db, close_db, get_user_balance, set_user_balance,
+  init_db, close_db, get_user_balance, set_user_balance, get_contributor_names,
   set_init_notification, get_init_notification,
   get_enabled_init_notifications, upsert_contributor,
   set_fun_level, get_fun_level,
@@ -336,13 +339,17 @@ async def respond_with_chat(msg, parent):
     await show_balance(msg, result.get("username"))
   elif action == "summarize":
     await summarize_recent_messages(msg, result.get("count") or 10)
-  elif action == "dict":
+  elif action in {"dict", "dict_query", "dict_plot"}:
     if msg.guild is None:
       await msg.reply("This command only works in a server.")
     elif get_fun_level(msg.author.id) <= 2:
       await msg.reply(FUN_OPT_OUT_REPLY)
-    else:
+    elif action == "dict":
       await show_dict_list(msg)
+    elif action == "dict_query":
+      await show_dictionary_query(msg, result.get("query"))
+    else:
+      await show_dictionary_query(msg, result.get("query"), plot=True, chart_style=result.get("style", "auto"))
   elif action == "blame":
     if msg.guild is None:
       await msg.reply("This command only works in a server.")
@@ -457,17 +464,68 @@ async def show_dict_list(msg):
     await msg.reply(str(e))
 
 
+def run_dictionary_query(guild_id, query):
+  entries = list_dictionary_entries(guild_id)
+  return execute_dictionary_query(query, entries)
+
+
+async def show_dictionary_query(msg, source, *, plot=False, chart_style="auto"):
+  mentions = discord.AllowedMentions.none()
+  try:
+    query = parse_dictionary_query(source, msg.author.id)
+    if plot and query.command != "count":
+      raise ValueError("Charts take a `count` query, optionally with `by:`. See `dict help`.")
+    if plot and not msg.channel.permissions_for(msg.guild.me).attach_files:
+      await msg.reply("I need permission to attach files in this channel to send a chart.")
+      return
+
+    guild_id = msg.guild.id
+    result = await asyncio.to_thread(run_dictionary_query, guild_id, query)
+    query_text = discord.utils.escape_markdown(source.strip())[:1600]
+    caption = f"**Dictionary query**\n{query_text}"
+    if plot:
+      owner_names = None
+      if query.group_by == "owner":
+        owner_names = await asyncio.to_thread(get_contributor_names, guild_id)
+        for owner_id, _ in result.groups:
+          if owner_id and owner_id.isdecimal():
+            member = msg.guild.get_member(int(owner_id))
+            if member is not None:
+              owner_names[owner_id] = member.display_name
+      png = await asyncio.to_thread(render_dictionary_chart, result, chart_style, owner_names)
+      chart = discord.File(png, filename="dictionary-chart.png", description="Chart of matching dictionary entries")
+      await msg.reply(caption, file=chart, allowed_mentions=mentions)
+    elif query.command == "find":
+      if len(result.entries) < result.total:
+        caption += f"\nShowing {len(result.entries):,} of {result.total:,} matching entries."
+      embed = build_dict_embed(guild_id, 0, result.entries)
+      view = DictView(guild_id, entries=result.entries)
+      await msg.reply(caption, embed=embed, view=view, allowed_mentions=mentions)
+    elif query.group_by is not None:
+      view = DictionaryCountView(result)
+      await msg.reply(caption, embed=view.build_embed(), view=view if view.total_pages > 1 else None,
+                      allowed_mentions=mentions)
+    else:
+      await msg.reply(f"{caption}\n**{result.total:,}** matching dictionary entries.", allowed_mentions=mentions)
+  except ValueError as e:
+    await msg.reply(str(e), allowed_mentions=mentions)
+
+
 async def handle_dict_command(msg):
   if not msg.content.lower().startswith("dict"):
     return False
 
-  acro_input = msg.content[4:].strip()
+  parts = msg.content.strip().split(maxsplit=1)
+  acro_input = parts[1].strip() if len(parts) == 2 else ""
 
   if acro_input == ".":
     await show_dict_list(msg)
     return True
 
-  await msg.reply("Usage: dict . (list all)")
+  if acro_input.lower() in {"", "help"}:
+    await msg.reply(QUERY_HELP, allowed_mentions=discord.AllowedMentions.none())
+  else:
+    await show_dictionary_query(msg, acro_input)
   return True
 
 

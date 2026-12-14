@@ -8,6 +8,7 @@ python-dotenv
 pymongo
 certifi
 numpy
+matplotlib>=3.8
 markdown-it-py
 Pillow
 resvg-py>=0.5,<1

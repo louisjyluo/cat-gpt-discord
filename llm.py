@@ -3,6 +3,7 @@ import json
 from openai import AsyncOpenAI
 from dotenv import load_dotenv
 from helpUI import REGULAR_COMMANDS, ADMIN_COMMANDS
+from dictionary_query import DICTIONARY_TIMEZONE, QUERY_TOOL_SYNTAX
 
 
 load_dotenv()
@@ -54,6 +55,10 @@ CHAT_SYSTEM_PROMPT = (
   "- `bank [username]` (show_balance)\n"
   "- `catsum <number>` (summarize_recent_messages)\n"
   "- `dict .` (show_acronym_dictionary)\n"
+  "- `dict find` and `dict count` (query_dictionary), for searches, rankings, and counts of this server's acros.\n"
+  "- `plot_dictionary`, for charts of dictionary counts. Generate a count query grouped by the requested dimension. "
+  "Use calendar bounds and fill:zero for date-series requests with a specified range. "
+  "Use the previous dictionary query when asked to chart those results. Ask for a Discord mention if an owner's ID is unknown.\n"
   "- `blame <ACRO>` (show_blame)\n"
   "- `charades 1`, only when asked for your favourite acro (favourite_acronym)\n"
   "- web search (web_search), when the user asks about current events, recent info, or facts you are unsure of\n\n"
@@ -175,6 +180,33 @@ CHAT_TOOLS = [
   {
     "type": "function",
     "function": {
+      "name": "query_dictionary",
+      "description": "Find or count entries in this Discord server's acronym dictionary. " + QUERY_TOOL_SYNTAX,
+      "parameters": {
+        "type": "object",
+        "properties": {"query": {"type": "string", "description": "The generated find or count query, without the dict prefix."}},
+        "required": ["query"],
+      },
+    },
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "plot_dictionary",
+      "description": "Run a dictionary count query and render a Matplotlib chart in Discord. " + QUERY_TOOL_SYNTAX,
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "query": {"type": "string", "description": "A generated count query. Use by:day, by:week or by:month for time series; by:owner or by:acro for category comparisons."},
+          "style": {"type": "string", "enum": ["auto", "line", "bar", "pie"], "description": "Default to auto. Use another style when the user asks for it."},
+        },
+        "required": ["query"],
+      },
+    },
+  },
+  {
+    "type": "function",
+    "function": {
       "name": "favourite_acronym",
       "description": "Pick a random acro phrase as the bot's favourite. Call when the user asks what your favourite acro/acronym is, e.g. 'what's your favourite acro?'.",
       "parameters": {"type": "object", "properties": {}},
@@ -261,10 +293,16 @@ async def chat(msg, history=None, image_urls=None, pdfs=None, model=DEFAULT_MODE
         {"type": "file", "file": {"filename": name, "file_data": data_url}} for name, data_url in pdfs or []
       ]
 
+    system_prompt = CHAT_SYSTEM_PROMPT + (MODEL_PROMPT_ADDENDUM_X if grok else "")
+    created_at = getattr(msg, "created_at", None)
+    if created_at is not None:
+      local_date = created_at.astimezone(DICTIONARY_TIMEZONE).date()
+      system_prompt += f"\nThe current calendar date for dictionary queries in Vancouver is {local_date.isoformat()}."
+
     response = await catClient.chat.completions.create(
       model=model,
       messages=[
-        {"role": "system", "content": CHAT_SYSTEM_PROMPT + (MODEL_PROMPT_ADDENDUM_X if grok else "")},
+        {"role": "system", "content": system_prompt},
         *history,
         {"role": "user", "content": user_content}
       ],
@@ -303,6 +341,10 @@ async def chat(msg, history=None, image_urls=None, pdfs=None, model=DEFAULT_MODE
         return {"action": "summarize", "count": count}
       elif call.function.name == "show_acronym_dictionary":
         return {"action": "dict"}
+      elif call.function.name == "query_dictionary":
+        return {"action": "dict_query", "query": args.get("query")}
+      elif call.function.name == "plot_dictionary":
+        return {"action": "dict_plot", "query": args.get("query"), "style": args.get("style", "auto")}
       elif call.function.name == "show_blame":
         query = str(args.get("query", "")).strip()
         if query:

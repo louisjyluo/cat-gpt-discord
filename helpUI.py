@@ -7,6 +7,7 @@ LLM_COMMANDS = [
   "`catgpt <message>`: Ask CatGPT a question.",
   "`catgpt summarize` or `catsum`: Reply to a message to summarize it.",
   "`catsum <number>`: Summarizes the last x messages in the channel (max 50).",
+  "`catgpt plot acros added per day this month`: Generate a chart from the dictionary with natural language.",
 ]
 
 REGULAR_COMMANDS = LLM_COMMANDS + [
@@ -14,6 +15,9 @@ REGULAR_COMMANDS = LLM_COMMANDS + [
   "`acro <phrase>`: Creates/stores an acronym for a word or phrase. `acro ^` re-creates your last acro.",
   "`unacro <phrase>`: Removes a stored acronym for a word or phrase. `unacro ^` removes your last acro.",
   "`dict .`: Lists all stored acronyms for this server.",
+  '`dict find [filters]`: Filter dictionary entries, for example `dict find phrase:"good game" owner:me`.',
+  "`dict count [filters]`: Count matching entries. Add `by:acro`, `by:owner`, `by:day`, `by:week`, or `by:month` to group them.",
+  "`dict help`: See dictionary query filters, grouping, sorting, and examples.",
   "`claim <ACRO>`: Claim authorship of an acronym.",
   "`blame <ACRO>`: Show who owns an acronym.",
   "`unclaim <ACRO>`: Remove your claim on an acronym.",
