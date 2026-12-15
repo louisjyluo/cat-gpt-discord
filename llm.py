@@ -3,7 +3,7 @@ import json
 from openai import AsyncOpenAI
 from dotenv import load_dotenv
 from helpUI import REGULAR_COMMANDS, ADMIN_COMMANDS
-from dictionary_query import DICTIONARY_TIMEZONE, QUERY_TOOL_SYNTAX
+from dictionary_query import DICTIONARY_TIMEZONE, QUERY_TOOL_SYNTAX, parse_dictionary_query
 
 
 load_dotenv()
@@ -57,7 +57,8 @@ CHAT_SYSTEM_PROMPT = (
   "- `dict .` (show_acronym_dictionary)\n"
   "- `dict find` and `dict count` (query_dictionary), for searches, rankings, and counts of this server's acros.\n"
   "- `plot_dictionary`, for charts of dictionary counts. Generate a count query grouped by the requested dimension. "
-  "Use calendar bounds and fill:zero for date-series requests with a specified range. "
+  "For an unfiltered chart of all days with acros, use `count by:day`. Time groups are chronological by default. "
+  "Use fill:zero with calendar bounds only when the chart should include empty periods. "
   "Use the previous dictionary query when asked to chart those results. Ask for a Discord mention if an owner's ID is unknown.\n"
   "- `blame <ACRO>` (show_blame)\n"
   "- `charades 1`, only when asked for your favourite acro (favourite_acronym)\n"
@@ -77,6 +78,26 @@ MODEL_PROMPT_ADDENDUM_X = (
   "to find the data, e.g. 'use x to find', 'use twitter to find', 'twitter it', 'x it'. "
   "Use web_search for other lookups."
 )
+
+PLOT_DICTIONARY_TOOL = {
+  "type": "function",
+  "function": {
+    "name": "plot_dictionary",
+    "description": "Run a dictionary count query and render a Matplotlib chart in Discord. " + QUERY_TOOL_SYNTAX,
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "description": "A generated count query. For all active days without filters use `count by:day`. "
+                         "Time groups already sort chronologically. Use by:owner or by:acro for category comparisons.",
+        },
+        "style": {"type": "string", "enum": ["auto", "line", "bar", "pie"], "description": "Default to auto. Use another style when the user asks for it."},
+      },
+      "required": ["query"],
+    },
+  },
+}
 
 CHAT_TOOLS = [
   {
@@ -189,21 +210,7 @@ CHAT_TOOLS = [
       },
     },
   },
-  {
-    "type": "function",
-    "function": {
-      "name": "plot_dictionary",
-      "description": "Run a dictionary count query and render a Matplotlib chart in Discord. " + QUERY_TOOL_SYNTAX,
-      "parameters": {
-        "type": "object",
-        "properties": {
-          "query": {"type": "string", "description": "A generated count query. Use by:day, by:week or by:month for time series; by:owner or by:acro for category comparisons."},
-          "style": {"type": "string", "enum": ["auto", "line", "bar", "pie"], "description": "Default to auto. Use another style when the user asks for it."},
-        },
-        "required": ["query"],
-      },
-    },
-  },
+  PLOT_DICTIONARY_TOOL,
   {
     "type": "function",
     "function": {
@@ -266,6 +273,43 @@ X_SEARCH_TOOL = {
   },
 }
 
+
+def _validated_dictionary_plot(args, requester_id):
+  source = args.get("query") if isinstance(args, dict) else None
+  query = parse_dictionary_query(source, requester_id)
+  if query.command != "count":
+    raise ValueError("A chart query must start with `count`.")
+  return {"action": "dict_plot", "query": source, "style": args.get("style", "auto")}
+
+
+async def _dictionary_plot_action(args, requester_id, model, messages):
+  try:
+    return _validated_dictionary_plot(args, requester_id)
+  except ValueError as error:
+    repair_prompt = (
+      f"\nThe generated dictionary chart query was rejected. {error} "
+      "Correct it and call plot_dictionary again, preserving the user's filters and chart style. "
+      "For example, the unfiltered chart of all days with acros uses `count by:day`."
+    )
+
+  global api_request_counter
+  api_request_counter += 1
+  print(f"API Request Count: {api_request_counter}")
+  retry = await catClient.chat.completions.create(
+    model=model,
+    messages=[{"role": "system", "content": messages[0]["content"] + repair_prompt}, *messages[1:]],
+    tools=[PLOT_DICTIONARY_TOOL],
+    tool_choice="auto",
+  )
+  for call in retry.choices[0].message.tool_calls or []:
+    if call.function.name == "plot_dictionary":
+      try:
+        return _validated_dictionary_plot(json.loads(call.function.arguments or "{}"), requester_id)
+      except ValueError:
+        break
+  return {"action": "reply", "text": "I couldn't build a valid dictionary chart query. Try asking for a specific grouping, like a chart of acros per day."}
+
+
 async def chat(msg, history=None, image_urls=None, pdfs=None, model=DEFAULT_MODEL):
   """`history` is the reply chain above `msg`, oldest first: [{"role": "user"|"assistant", "content": str}]."""
   grok = model == MODEL_CHOICES["grok"]
@@ -299,13 +343,14 @@ async def chat(msg, history=None, image_urls=None, pdfs=None, model=DEFAULT_MODE
       local_date = created_at.astimezone(DICTIONARY_TIMEZONE).date()
       system_prompt += f"\nThe current calendar date for dictionary queries in Vancouver is {local_date.isoformat()}."
 
+    messages = [
+      {"role": "system", "content": system_prompt},
+      *history,
+      {"role": "user", "content": user_content},
+    ]
     response = await catClient.chat.completions.create(
       model=model,
-      messages=[
-        {"role": "system", "content": system_prompt},
-        *history,
-        {"role": "user", "content": user_content}
-      ],
+      messages=messages,
       tools=CHAT_TOOLS + [X_SEARCH_TOOL] if grok else CHAT_TOOLS,
       tool_choice="auto",
     )
@@ -344,7 +389,7 @@ async def chat(msg, history=None, image_urls=None, pdfs=None, model=DEFAULT_MODE
       elif call.function.name == "query_dictionary":
         return {"action": "dict_query", "query": args.get("query")}
       elif call.function.name == "plot_dictionary":
-        return {"action": "dict_plot", "query": args.get("query"), "style": args.get("style", "auto")}
+        return await _dictionary_plot_action(args, msg.author.id, model, messages)
       elif call.function.name == "show_blame":
         query = str(args.get("query", "")).strip()
         if query:

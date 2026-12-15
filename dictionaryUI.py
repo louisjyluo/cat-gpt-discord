@@ -139,7 +139,7 @@ class DictView(discord.ui.View):
         view = DictView(self.guild_id, page=new_page, entries=self.entries, search_owner=self.search_owner, owner_entries=self.owner_entries)
         await interaction.response.edit_message(embed=embed, view=view)
 
-    @discord.ui.button(label="Owner", style=discord.ButtonStyle.primary, row=1)
+    @discord.ui.button(label="Owner", style=discord.ButtonStyle.primary, row=0)
     async def owner_button(self, interaction: discord.Interaction, button: discord.ui.Button):
         await interaction.response.defer(ephemeral=True)
         owner_ids = {str(author_id) for _, _, author_id, _ in self.owner_entries if author_id}

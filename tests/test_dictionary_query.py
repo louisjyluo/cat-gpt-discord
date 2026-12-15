@@ -1,5 +1,8 @@
+import json
 import unittest
 from datetime import date, datetime, timezone
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 
 from dictionary_chart import render_dictionary_chart
 from dictionary_query import execute_dictionary_query, parse_dictionary_query
@@ -89,3 +92,33 @@ class DictionaryChartTests(unittest.TestCase):
   def test_chart_without_dated_groups_reports_no_plot_data(self):
     with self.assertRaisesRegex(ValueError, "no data to plot"):
       render_dictionary_chart(run_query("count by:day", [ENTRIES[-1]]))
+
+
+class DictionaryPlotToolTests(unittest.IsolatedAsyncioTestCase):
+  async def test_agent_repairs_invalid_sort_for_daily_chart(self):
+    import llm
+
+    def plot_call(query):
+      function = SimpleNamespace(name="plot_dictionary", arguments=json.dumps({"query": query}))
+      message = SimpleNamespace(tool_calls=[SimpleNamespace(function=function)])
+      return SimpleNamespace(choices=[SimpleNamespace(message=message)])
+
+    create = AsyncMock(side_effect=[plot_call("count by:day sort:date"), plot_call("count by:day")])
+    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+    msg = SimpleNamespace(
+      author=SimpleNamespace(id=7),
+      content="catgpt make a graph of amount of acros made per day for all days with acros made",
+    )
+    with patch.object(llm, "catClient", client):
+      action = await llm.chat(msg)
+
+    self.assertEqual(action, {"action": "dict_plot", "query": "count by:day", "style": "auto"})
+    self.assertEqual(create.await_count, 2)
+    repair = create.await_args.kwargs
+    self.assertIn("Grouped counts support", repair["messages"][0]["content"])
+    self.assertEqual(repair["messages"][-1]["content"], msg.content)
+    self.assertEqual([tool["function"]["name"] for tool in repair["tools"]], ["plot_dictionary"])
+    result = run_query(action["query"])
+    self.assertTrue(all(count > 0 for _, count in result.groups))
+    with render_dictionary_chart(result, action["style"]) as png:
+      self.assertEqual(png.read(8), b"\x89PNG\r\n\x1a\n")

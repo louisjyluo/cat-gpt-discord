@@ -151,8 +151,11 @@ def parse_dictionary_query(source, requester_id):
   sort = options.get("sort", default_sort).casefold()
   if command == "find" and sort not in {"acro", "oldest", "newest"}:
     raise ValueError("Find supports `sort:acro`, `sort:oldest`, or `sort:newest`.")
-  if "sort" in options and command == "count" and (group_by is None or sort not in {"key", "count", "count-asc"}):
-    raise ValueError("Grouped counts support `sort:key`, `sort:count`, or `sort:count-asc`.")
+  if "sort" in options and command == "count":
+    if group_by is None:
+      raise ValueError("`sort` requires a `by:` group for counts. For daily counts use `count by:day`.")
+    if sort not in {"key", "count", "count-asc"}:
+      raise ValueError("Grouped counts support `sort:key`, `sort:count`, or `sort:count-asc`.")
 
   limit = None
   if "limit" in options:
