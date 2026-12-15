@@ -397,21 +397,22 @@ async def perform_acro_phrase(msg, phrase, protected_phrases):
     await msg.reply("Usage: acro <word or phrase>")
 
 
-def chunk_phrases(phrases):
-  """Joins phrases with ", " into messages that fit Discord's 2000 character limit."""
+def chunk_phrases(phrases, *, separator=", ", limit=2000):
+  """Pack phrases into chunks, keeping each phrase together."""
   chunks = []
   current_chunk = []
   current_length = 0
   for phrase in phrases:
-    separator_length = 2 if current_chunk else 0
-    if current_chunk and current_length + separator_length + len(phrase) > 2000:
-      chunks.append(", ".join(current_chunk))
+    separator_length = len(separator) if current_chunk else 0
+    if current_chunk and current_length + separator_length + len(phrase) > limit:
+      chunks.append(separator.join(current_chunk))
       current_chunk = []
       current_length = 0
+      separator_length = 0
     current_chunk.append(phrase)
-    current_length += (2 if len(current_chunk) > 1 else 0) + len(phrase)
+    current_length += separator_length + len(phrase)
   if current_chunk:
-    chunks.append(", ".join(current_chunk))
+    chunks.append(separator.join(current_chunk))
   return chunks
 
 
@@ -1070,6 +1071,29 @@ def format_dict_reply(acro, joined, emoji):
   return random.choice(replys)
 
 
+def format_dict_replies(acro, phrases, emoji, *, truncated=False):
+  separator = ", or "
+  suffix = ", etc" if truncated else ""
+  joined = separator.join(f"**{phrase}**" for phrase in phrases)
+  reply = format_dict_reply(acro, joined + suffix, emoji)
+  if len(reply) <= DISCORD_MESSAGE_LIMIT:
+    return [reply]
+
+  prefix = f"**{acro}** stands for "
+  limit = DISCORD_MESSAGE_LIMIT - len(prefix) - len(suffix)
+  phrase_limit = limit - len("****")
+  if phrase_limit <= 0:
+    return chunk_lines([reply])
+  definitions = [
+    f"**{part}**"
+    for phrase in phrases
+    for part in chunk_lines([phrase], limit=phrase_limit)
+  ]
+  chunks = chunk_phrases(definitions, separator=separator, limit=limit)
+  chunks[-1] += suffix
+  return [prefix + chunk for chunk in chunks]
+
+
 async def handle_auto_dict(msg, fun_level=3):
   if msg.guild is None:
     return
@@ -1081,20 +1105,21 @@ async def handle_auto_dict(msg, fun_level=3):
     return
   emoji = discord.utils.get(msg.guild.emojis, name='errrrrrmm')
   if fun_level >= 5:
-    lines = [format_dict_reply(acro, ", or ".join(f"**{p}**" for p in phrases), emoji) for acro, phrases in found.items()]
-    for chunk in chunk_lines(lines):
-      await msg.reply(chunk)
-    return
-  acro = random.choice(list(found.keys()))
-  phrases = found[acro]
-  full = fun_level >= 4 or any(token.lower() == "-f" for token in msg.content.split())
-  truncated = not full and len(phrases) > AUTO_DICT_LIMIT
-  if truncated:
-    phrases = random.sample(phrases, AUTO_DICT_LIMIT)
-  joined = ", or ".join(f"**{p}**" for p in phrases)
-  if truncated:
-    joined += ", etc"
-  await msg.reply(format_dict_reply(acro, joined, emoji))
+    replies = [
+      reply
+      for acro, phrases in found.items()
+      for reply in format_dict_replies(acro, phrases, emoji)
+    ]
+  else:
+    acro = random.choice(list(found.keys()))
+    phrases = found[acro]
+    full = fun_level >= 4 or any(token.lower() == "-f" for token in msg.content.split())
+    truncated = not full and len(phrases) > AUTO_DICT_LIMIT
+    if truncated:
+      phrases = random.sample(phrases, AUTO_DICT_LIMIT)
+    replies = format_dict_replies(acro, phrases, emoji, truncated=truncated)
+  for chunk in chunk_lines(replies):
+    await msg.reply(chunk)
 
 
 async def handle_passive_reactions(msg):
