@@ -1,9 +1,62 @@
 import discord
 from dictionary import list_dictionary_entries, claim_acronym, unclaim_acronym
-from dictionary_query import DICTIONARY_TIMEZONE, TIME_GROUPS, format_group_key
+from dictionary_query import BOOLEAN_SYNTAX, DICTIONARY_TIMEZONE, TIME_GROUPS, format_group_key
 
 PAGE_SIZE = 10
 MAX_DESCRIPTION_LENGTH = 4096
+
+
+def build_dict_help_embed():
+    embed = discord.Embed(
+        title="Dictionary Help",
+        color=discord.Color.teal(),
+        description=(
+            "`dict .` · Browse all entries\n"
+            "`dict find [filters]` · Show matching entries\n"
+            "`dict count [filters]` · Count matches or group them with `by:`"
+        ),
+    )
+    embed.add_field(
+        name="Filters",
+        value=(
+            '`acro:GG` matches a code. `phrase:"good game"` matches literal text.\n'
+            "Use `owner:me`, `owner:unclaimed`, `owner:123`, or `owner:` followed by a Discord mention.\n"
+            "Dates use `since:YYYY-MM-DD` (inclusive) and `before:YYYY-MM-DD` (exclusive) in Vancouver time."
+        ),
+        inline=False,
+    )
+    embed.add_field(
+        name="Combine filters",
+        value=(
+            "Different fields combine with `AND`.\n"
+            f"{BOOLEAN_SYNTAX}\n"
+            "```\ndict count acro:GG OR acro:HF by:acro\n```"
+        ),
+        inline=False,
+    )
+    embed.add_field(
+        name="Wildcards",
+        value=(
+            "In `acro:` and `phrase:` patterns, `%` matches zero or more characters and `.` matches one letter.\n"
+            "`phrase:%hh%` finds `hh` anywhere, `phrase:hh%` matches the start, and `phrase:.hh.` finds a four-letter word like `ahha`.\n"
+            'Quote escaped wildcards for literal searches, as in `phrase:"100\\%"` or `phrase:"mr\\."`.'
+        ),
+        inline=False,
+    )
+    embed.add_field(
+        name="Sort and group",
+        value=(
+            "**Find** uses `sort:acro` by default. Use `sort:newest` or `sort:oldest` for date order.\n"
+            "**Count** groups by `by:acro`, `by:owner`, `by:day`, `by:week` (Monday start), or `by:month`. "
+            "Time groups default to date order and other groups to highest count. "
+            "Override with `sort:key`, `sort:count`, or `sort:count-asc`.\n"
+            "`limit:N` caps entries or groups after sorting. `fill:zero` adds empty time buckets with both date bounds.\n"
+            "```\ndict count since:2026-11-01 before:2026-12-01 by:day fill:zero\n```"
+        ),
+        inline=False,
+    )
+    embed.set_footer(text="Counts cover current entries. Ask CatGPT to find, count, or chart them.")
+    return embed
 
 
 def _dict_pages(entries):

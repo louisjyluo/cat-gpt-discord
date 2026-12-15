@@ -9,46 +9,26 @@ from zoneinfo import ZoneInfo
 DICTIONARY_TIMEZONE = ZoneInfo("America/Vancouver")
 TIME_GROUPS = {"day", "week", "month"}
 MAX_FILL_DAYS = 3660
+BOOLEAN_FIELDS = {"acro", "phrase", "owner"}
+BOOLEAN_OPERATORS = {"AND", "OR", "XOR"}
 
-QUERY_TOOL_SYNTAX = (
-  'Use `find [filters]` for matching entries or `count [filters]` for totals. '
-  'Filters combine with AND: acro:GG (exact code), phrase:"good game" (literal substring), '
-  'phrase:%hh% (anywhere in the phrase), phrase:.hh. (a whole four-letter word with hh in the middle). '
-  'In acro and phrase patterns, % matches zero or more characters and . matches exactly one letter. '
-  'For literal wildcards, use a quoted escape such as phrase:"100\\%". '
-  'owner:me, owner:unclaimed, owner:<@user_id>, owner:user_id, since:YYYY-MM-DD (inclusive), '
-  'before:YYYY-MM-DD (exclusive). Date filters use Vancouver time. '
-  'Find supports sort:acro, sort:newest, sort:oldest and limit:N. '
-  'Count supports by:acro, by:owner, by:day, by:week, by:month, sort:key, sort:count '
-  '(highest first), sort:count-asc, and limit:N. Use fill:zero with a time group and both '
-  'date bounds to include empty periods. Counts cover entries currently in the dictionary.'
+BOOLEAN_SYNTAX = (
+  'Join consecutive terms with `AND`, `OR`, or `XOR`, repeating the same `acro:`, `phrase:`, or `owner:` '
+  'field each time, as in `phrase:good AND phrase:game`. '
+  'Precedence is `AND` (all), then `XOR` (exactly one), then `OR` (at least one).'
 )
 
-QUERY_HELP = (
-  "**Dictionary commands**\n"
-  "`dict .` — browse all entries.\n"
-  "`dict find [filters]` — show matching entries.\n"
-  "`dict count [filters]` — count matching entries or group them with `by:`.\n"
-  "`dict help` — show this guide.\n\n"
-  "**Filters**\n"
-  '`acro:GG` matches a code. `phrase:"good game"` searches for literal text. '
-  "Use `owner:me`, `owner:unclaimed`, `owner:@User` with a Discord mention, or `owner:123` with a user ID. "
-  "Filters combine with AND. Dates use `since:YYYY-MM-DD` (inclusive) and "
-  "`before:YYYY-MM-DD` (exclusive) in Vancouver time.\n\n"
-  "**Wildcards**\n"
-  "`%` matches zero or more characters and `.` matches one letter. Both work with `phrase:` and `acro:`. "
-  "`phrase:%hh%` matches `hh` anywhere, and `phrase:hh%` matches phrases that start with `hh`. "
-  "`phrase:.hh.` matches a whole four-letter word like `ahha`. "
-  'Quote escaped wildcards for literal searches, e.g. `phrase:"100\\%"` or `phrase:"mr\\."`.\n\n'
-  "**Options**\n"
-  "Find sorts by `sort:acro` (default), `sort:newest`, or `sort:oldest`. "
-  "Count groups by `by:acro`, `by:owner`, `by:day`, `by:week` (Monday start), or `by:month`. "
-  "Groups default to date order for time and highest count for categories. "
-  "Override with `sort:key`, `sort:count`, or `sort:count-asc`. "
-  "Use `limit:N` after sorting. `fill:zero` includes empty time buckets when both date bounds are set.\n\n"
-  "`dict count since:2026-11-01 before:2026-12-01 by:day fill:zero`\n"
-  "You can also ask `catgpt` to find acros, count them, or plot a chart. "
-  "Counts reflect entries currently in the dictionary."
+QUERY_TOOL_SYNTAX = (
+  'Use `find` or `count`. Different fields combine with AND. '
+  f'{BOOLEAN_SYNTAX} '
+  'Use acro:GG (exact) or phrase:"good game" (substring). In patterns, % matches any characters '
+  'and . matches one letter. phrase:.hh. matches a whole four-letter word. Use phrase:"100\\%" for a literal %. '
+  'Use owner:me, owner:unclaimed, owner:<@user_id>, or owner:user_id. Vancouver dates use '
+  'since:YYYY-MM-DD (inclusive) and before:YYYY-MM-DD (exclusive). '
+  'Find supports sort:acro, sort:newest, sort:oldest, and limit:N. '
+  'Count supports by:acro, by:owner, by:day, by:week, by:month, sort:key, sort:count (highest first), '
+  'sort:count-asc, and limit:N. Use fill:zero with a time group and both date bounds to include empty periods. '
+  'Counts cover current entries.'
 )
 
 Entry = tuple[str, str, str | None, datetime | None]
@@ -56,11 +36,17 @@ GroupKey = str | date | None
 
 
 @dataclass(frozen=True)
+class FieldExpression:
+  first: str
+  rest: tuple[tuple[str, str], ...]
+
+
+@dataclass(frozen=True)
 class DictionaryQuery:
   command: str
-  acro: str | None = None
-  phrase: str | None = None
-  owner: str | None = None
+  acro: str | FieldExpression | None = None
+  phrase: str | FieldExpression | None = None
+  owner: str | FieldExpression | None = None
   since: date | None = None
   before: date | None = None
   group_by: str | None = None
@@ -117,19 +103,34 @@ def parse_dictionary_query(source, requester_id):
     raise ValueError("Start the query with `find` or `count`. See `dict help`.")
   command = tokens[0].casefold()
 
-  allowed = {"acro", "phrase", "owner", "since", "before", "sort", "limit"}
+  allowed = BOOLEAN_FIELDS | {"since", "before", "sort", "limit"}
   if command == "count":
     allowed.update({"by", "fill"})
   options = {}
-  for token in tokens[1:]:
+  field_terms = {}
+  previous_key = None
+  arguments = iter(tokens[1:])
+  for token in arguments:
+    operator = token.upper()
+    if operator in BOOLEAN_OPERATORS:
+      key, _, value = next(arguments, "").partition(":")
+      key, value = key.casefold(), value.strip()
+      if key not in BOOLEAN_FIELDS or key != previous_key or not value:
+        raise ValueError(f"Use the same `acro:`, `phrase:`, or `owner:` field on both sides of `{operator}`.")
+      field_terms.setdefault(key, []).append((operator, value))
+      continue
+
     key, _, value = token.partition(":")
     key = key.casefold()
     value = value.strip()
     if key not in allowed or not value:
       raise ValueError(f"Use a supported `field:value` filter with `dict {command}`. See `dict help`.")
     if key in options:
+      if key in BOOLEAN_FIELDS:
+        raise ValueError(f"Join consecutive `{key}:` terms with `AND`, `OR`, or `XOR`.")
       raise ValueError(f"Use `{key}` once per query.")
     options[key] = value
+    previous_key = key
 
   since = _parse_date("since", options.get("since"))
   before = _parse_date("before", options.get("before"))
@@ -168,11 +169,18 @@ def parse_dictionary_query(source, requester_id):
     if limit < 1:
       raise ValueError("`limit` needs a positive whole number.")
 
+  def field_value(key):
+    value = options.get(key)
+    if value is None:
+      return None
+    terms = tuple(field_terms.get(key, ()))
+    if key == "owner":
+      value = _parse_owner(value, requester_id)
+      terms = tuple((operator, _parse_owner(term, requester_id)) for operator, term in terms)
+    return FieldExpression(value, terms) if terms else value
+
   return DictionaryQuery(
-    command=command,
-    acro=options.get("acro"),
-    phrase=options.get("phrase"),
-    owner=_parse_owner(options["owner"], requester_id) if "owner" in options else None,
+    command=command, acro=field_value("acro"), phrase=field_value("phrase"), owner=field_value("owner"),
     since=since, before=before, group_by=group_by, sort=sort, limit=limit, fill_zero=fill_zero,
   )
 
@@ -238,10 +246,39 @@ def _text_matcher(pattern, *, phrase=False):
   return matches
 
 
+def _field_matcher(value, make_matcher):
+  if value is None:
+    return None
+  if isinstance(value, str):
+    return make_matcher(value)
+
+  # Each OR alternative is an XOR of one or more AND groups.
+  and_group = [make_matcher(value.first)]
+  xor_group = [and_group]
+  or_alternatives = [xor_group]
+  for operator, term in value.rest:
+    if operator == "OR":
+      xor_group = []
+      or_alternatives.append(xor_group)
+    if operator != "AND":
+      and_group = []
+      xor_group.append(and_group)
+    and_group.append(make_matcher(term))
+
+  def matches(value):
+    return any(
+      sum(all(match(value) for match in and_group) for and_group in xor_group) == 1
+      for xor_group in or_alternatives
+    )
+
+  return matches
+
+
 def execute_dictionary_query(query, entries):
   """Filter and aggregate the dictionary rows supplied for the current guild."""
-  match_acro = _text_matcher(query.acro) if query.acro is not None else None
-  match_phrase = _text_matcher(query.phrase, phrase=True) if query.phrase is not None else None
+  match_acro = _field_matcher(query.acro, _text_matcher)
+  match_phrase = _field_matcher(query.phrase, lambda pattern: _text_matcher(pattern, phrase=True))
+  match_owner = _field_matcher(query.owner, lambda expected: lambda owner: expected == owner)
   matches = []
   counts = Counter()
   for entry in entries:
@@ -251,7 +288,7 @@ def execute_dictionary_query(query, entries):
     if match_phrase is not None and not match_phrase(phrase):
       continue
     owner = str(author_id) if author_id else "unclaimed"
-    if query.owner is not None and query.owner != owner:
+    if match_owner is not None and not match_owner(owner):
       continue
     local_day = created_at.astimezone(DICTIONARY_TIMEZONE).date() if created_at is not None else None
     if query.since is not None and (local_day is None or local_day < query.since):

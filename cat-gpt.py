@@ -9,9 +9,9 @@ from dotenv import load_dotenv
 from gambling.gamble import send_gamble_panel, load_gamble_database, save_gamble_database
 from acronym import acronym, unacronym, unacronym_by_acronym, unacronym_all_by_author, ban_phrase, unban_phrase, list_banned_phrases, load_acronym_database, save_acronym_database, get_matching_acronym, get_matching_acronyms, normalize_reserved_acronym
 from dictionary import lookup_acronym, list_all_acronyms, list_dictionary_entries, find_acronyms_in_message, resolve_blame_target, claim_acronym, unclaim_acronym
-from dictionaryUI import DictView, DictionaryCountView, build_dict_embed, ClaimSelectView, UnclaimSelectView
+from dictionaryUI import DictView, DictionaryCountView, build_dict_embed, build_dict_help_embed, ClaimSelectView, UnclaimSelectView
 from dictionary_chart import render_dictionary_chart
-from dictionary_query import QUERY_HELP, execute_dictionary_query, parse_dictionary_query
+from dictionary_query import execute_dictionary_query, parse_dictionary_query
 from banUI import BanListView, build_ban_list_embed
 from helpUI import HelpView, build_help_embed
 from llm import chat, summarize_text, favourite_acro_reply, MODEL_CHOICES, DEFAULT_MODEL
@@ -523,7 +523,15 @@ async def handle_dict_command(msg):
     return True
 
   if acro_input.lower() in {"", "help"}:
-    await msg.reply(QUERY_HELP, allowed_mentions=discord.AllowedMentions.none())
+    embed = build_dict_help_embed()
+    mentions = discord.AllowedMentions.none()
+    if msg.guild is None or msg.channel.permissions_for(msg.guild.me).embed_links:
+      await msg.reply(embed=embed, allowed_mentions=mentions)
+    else:
+      sections = [f"**{embed.title}**\n{embed.description}"]
+      sections.extend(f"**{field.name}**\n{field.value}" for field in embed.fields)
+      sections.append(embed.footer.text)
+      await msg.reply("\n\n".join(sections), allowed_mentions=mentions)
   else:
     await show_dictionary_query(msg, acro_input)
   return True

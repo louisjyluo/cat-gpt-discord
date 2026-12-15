@@ -33,6 +33,26 @@ class DictionaryQueryTests(unittest.TestCase):
     self.assertEqual(run_query("count by:acro limit:1").groups, [("GG", 3)])
     self.assertEqual(run_query("count by:owner sort:key").groups, [("7", 2), ("8", 1), (None, 2)])
 
+  def test_find_and_accepts_quoted_terms_and_wildcards(self):
+    result = run_query('dict find phrase:"Good G" and PHRASE:%game% owner:me')
+    self.assertEqual(result.entries, [ENTRIES[0]])
+
+  def test_or_counts_overlapping_matches_once_and_combines_with_other_fields(self):
+    result = run_query("count acro:G% OR acro:GG OR acro:HF owner:me OR owner:unclaimed by:acro")
+    self.assertEqual(result.total, 3)
+    self.assertEqual(result.groups, [("GG", 2), ("HF", 1)])
+
+  def test_xor_requires_exactly_one_match(self):
+    result = run_query("find phrase:good XOR phrase:game XOR phrase:gri")
+    self.assertEqual(result.entries, [ENTRIES[1]])
+    self.assertEqual(run_query("count phrase:good XOR phrase:game XOR phrase:ame").total, 2)
+    self.assertEqual(run_query("find owner:me XOR owner:<@!7> XOR owner:8").entries, [ENTRIES[1]])
+
+  def test_mixed_boolean_operators_use_and_then_xor_then_or(self):
+    self.assertEqual(run_query("count phrase:good XOR phrase:good AND phrase:grief").total, 2)
+    self.assertEqual(run_query("count phrase:game OR phrase:good XOR phrase:game").total, 3)
+    self.assertEqual(run_query('count phrase:"good OR game"').total, 0)
+
   def test_wildcards_match_substrings_and_whole_words(self):
     entries = [
       ("AHHA", "say Ahha now", "7", None),
@@ -70,6 +90,8 @@ class DictionaryQueryTests(unittest.TestCase):
       'find phrase:"missing quote', "find owner:alice", "find by:owner", "count guild:42",
       "count by:day fill:zero", "count sort:count", "find acro:GG acro:HF", "find limit:0",
       "count since:2026-11-03 before:2026-11-03", "count since:20261103",
+      "find OR acro:GG", "find acro:GG OR", "find acro:GG OR phrase:game", "find acro:GG OR OR acro:HF",
+      'find phrase:good AND phrase:" "', "find owner:me XOR owner:alice", "find limit:1 OR limit:2",
     ):
       with self.subTest(source=source), self.assertRaises(ValueError):
         parse_dictionary_query(source, 7)
@@ -81,7 +103,7 @@ class DictionaryChartTests(unittest.TestCase):
       ("count since:2025-11-01 before:2025-11-05 by:day fill:zero", "auto"),
       ("count by:week", "bar"),
       ("count by:owner", "bar"),
-      ("count by:acro", "pie"),
+      ("count acro:GG OR acro:HF by:acro", "pie"),
       ("count", "auto"),
     ]
     for source, style in charts:
