@@ -1,5 +1,6 @@
 from db import acronym_collection, banned_phrase_collection, set_last_acro
 import random
+import re
 
 
 def normalize_reserved_acronym(value):
@@ -94,11 +95,24 @@ def phrase_acronym(guild_id, phrase, words, author_id=None, reserved_acronyms=No
   return generated_acronym
 
 
+def _find_matching_acronyms(guild_id, content_lower):
+  entries = acronym_collection.find({'guild_id': str(guild_id)})
+  matches = []
+  for entry in entries:
+    phrase = entry['phrase']
+    if not phrase or phrase not in content_lower:
+      continue
+    # An apostrophe between word characters belongs to the word.
+    pattern = rf"(?<!\w)(?<!\w['’]){re.escape(phrase)}(?!\w|['’]\w)"
+    if re.search(pattern, content_lower):
+      matches.append(entry['acronym'])
+  return matches
+
+
 def get_matching_acronym(guild_id, content_lower):
-  """Find all matching acronym phrases in content and return a random one."""
+  """Return a random acronym from stored phrases that match whole words."""
   try:
-    all_acronyms = list(acronym_collection.find({'guild_id': str(guild_id)}))
-    matches = [entry['acronym'] for entry in all_acronyms if entry['phrase'] in content_lower]
+    matches = _find_matching_acronyms(guild_id, content_lower)
     if not matches:
       return None
     return random.choice(matches)
@@ -108,10 +122,9 @@ def get_matching_acronym(guild_id, content_lower):
 
 
 def get_matching_acronyms(guild_id, content_lower):
-  """Find every distinct acronym whose phrase appears in content, in stored order."""
+  """Return distinct whole-phrase matches in stored order."""
   try:
-    all_acronyms = list(acronym_collection.find({'guild_id': str(guild_id)}))
-    matches = [entry['acronym'] for entry in all_acronyms if entry['phrase'] in content_lower]
+    matches = _find_matching_acronyms(guild_id, content_lower)
     return list(dict.fromkeys(matches))
   except Exception as e:
     print(f"Error getting matching acronyms: {e}")
