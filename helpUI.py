@@ -41,6 +41,7 @@ REGULAR_COMMANDS = LLM_COMMANDS + [
 
 ADMIN_COMMANDS = [
   "`acro *`: Lists all stored acronym phrases.",
+  "`clone <guild_id>`: Copies another server's acros into this server, skipping existing phrases and local bans.",
   "`unacroall <user>`: Removes every acronym created by that user.",
   "`claim <ACRO> <user>`: Claim an acronym for another user.",
   "`unclaim <ACRO> <user>`: Remove a user's claim on an acronym.",

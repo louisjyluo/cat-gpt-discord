@@ -6,9 +6,10 @@ import discord
 import random
 from discord.ext import commands
 from dotenv import load_dotenv
+from pymongo.errors import PyMongoError
 from gambling.gamble import send_gamble_panel, load_gamble_database, save_gamble_database
 from acronym import acronym, unacronym, unacronym_by_acronym, unacronym_all_by_author, ban_phrase, unban_phrase, list_banned_phrases, load_acronym_database, save_acronym_database, get_matching_acronym, get_matching_acronyms, normalize_reserved_acronym
-from dictionary import lookup_acronym, list_all_acronyms, list_dictionary_entries, find_acronyms_in_message, resolve_blame_target, claim_acronym, unclaim_acronym
+from dictionary import lookup_acronym, list_all_acronyms, list_dictionary_entries, find_acronyms_in_message, resolve_blame_target, claim_acronym, unclaim_acronym, clone_dictionary
 from dictionaryUI import DictView, DictionaryCountView, build_dict_embed, build_dict_help_embed, ClaimSelectView, UnclaimSelectView
 from dictionary_chart import render_dictionary_chart
 from dictionary_query import execute_dictionary_query, parse_dictionary_query
@@ -103,6 +104,7 @@ protected_acro_phrases = {
     "redward",
     "catsum",
     "dict",
+    "clone",
     "claim",
     "blame",
     "unclaim",
@@ -535,6 +537,31 @@ async def handle_dict_command(msg):
       await msg.reply("\n\n".join(sections), allowed_mentions=mentions)
   else:
     await show_dictionary_query(msg, acro_input)
+  return True
+
+
+async def handle_clone_command(msg):
+  parts = msg.content.split()
+  if len(parts) != 2 or not re.fullmatch(r"[0-9]{1,20}", parts[1]) or not 0 < int(parts[1]) < 2**64:
+    await msg.reply("Usage: `clone <guild_id>` with the source server's numeric ID.")
+    return True
+
+  source_guild_id = int(parts[1])
+  try:
+    copied, existing, banned = await asyncio.to_thread(clone_dictionary, source_guild_id, msg.guild.id)
+  except ValueError as e:
+    await msg.reply(str(e))
+  except PyMongoError as e:
+    print(f"Error cloning acronym dictionary: {e}")
+    await msg.reply("The clone could not finish. Run the command again to copy any remaining entries.")
+  else:
+    if copied or existing or banned:
+      await msg.reply(
+        f"Copied **{copied:,}** acros from server `{source_guild_id}`. "
+        f"Skipped {existing:,} existing and {banned:,} banned entries."
+      )
+    else:
+      await msg.reply(f"No acros found for server `{source_guild_id}`.")
   return True
 
 
@@ -1162,6 +1189,7 @@ async def on_message(msg):
     "unacro": handle_unacro_command,
     "unacroall": handle_unacroall_command,
     "dict": handle_dict_command,
+    "clone": handle_clone_command,
     "bank": handle_bank_command,
     "stim": handle_stim_command,
     "claim": handle_claim_acro_command,

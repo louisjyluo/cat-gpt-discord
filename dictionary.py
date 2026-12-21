@@ -1,5 +1,10 @@
 import re
+from datetime import timezone
+
 from bson import ObjectId
+from pymongo import UpdateOne
+
+from acronym import BAN_TYPE_ACRO, BAN_TYPE_PHRASE, list_banned_phrases, normalize_reserved_acronym
 from db import acronym_collection, upsert_contributor
 
 
@@ -157,7 +162,7 @@ def _list_acronym_docs(guild_id, *, include_id=False):
   guild_id = str(guild_id)
   results = list(acronym_collection.find(
     {'guild_id': guild_id},
-    {'_id': int(include_id), 'acronym': 1, 'phrase': 1, 'author_id': 1}
+    {'_id': int(include_id), 'acronym': 1, 'phrase': 1, 'author_id': 1, 'created_at': 1}
   ))
   results.sort(key=lambda doc: doc.get('acronym', ''))
   return results
@@ -169,10 +174,47 @@ def list_all_acronyms(guild_id):
 
 
 def list_dictionary_entries(guild_id):
-  """Return dictionary entries with the UTC creation time recorded in their ObjectId."""
+  """Return dictionary entries with their original UTC creation time."""
   entries = []
   for doc in _list_acronym_docs(guild_id, include_id=True):
-    object_id = doc['_id']
-    created_at = object_id.generation_time if isinstance(object_id, ObjectId) else None
+    if 'created_at' in doc:
+      created_at = doc['created_at']
+      if created_at is not None and created_at.tzinfo is None:
+        created_at = created_at.replace(tzinfo=timezone.utc)
+    else:
+      object_id = doc['_id']
+      created_at = object_id.generation_time if isinstance(object_id, ObjectId) else None
     entries.append((doc['acronym'], doc['phrase'], doc.get('author_id'), created_at))
   return entries
+
+
+def clone_dictionary(source_guild_id, destination_guild_id):
+  """Copy entries into the destination and return counts of copied, existing, and banned entries."""
+  destination_guild_id = str(destination_guild_id)
+  if str(source_guild_id) == destination_guild_id:
+    raise ValueError("Choose a source server other than this one.")
+
+  entries = list_dictionary_entries(source_guild_id)
+  if not entries:
+    return 0, 0, 0
+
+  bans = {(ban_type, value) for value, _, ban_type in list_banned_phrases(destination_guild_id)}
+  operations = []
+  banned = 0
+  for acro, phrase, author_id, created_at in entries:
+    if ((BAN_TYPE_PHRASE, phrase.strip().lower()) in bans
+        or (BAN_TYPE_ACRO, normalize_reserved_acronym(acro)) in bans):
+      banned += 1
+      continue
+
+    fields = {'acronym': acro, 'created_at': created_at}
+    if author_id is not None:
+      fields['author_id'] = author_id
+    operations.append(UpdateOne(
+      {'guild_id': destination_guild_id, 'phrase': phrase},
+      {'$setOnInsert': fields},
+      upsert=True,
+    ))
+
+  copied = acronym_collection.bulk_write(operations).upserted_count if operations else 0
+  return copied, len(operations) - copied, banned
